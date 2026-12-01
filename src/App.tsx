@@ -1432,17 +1432,29 @@ async function fetchAllItems() {
 // Without this, ownership lookups silently truncate and assigned items look "Unassigned".
 async function selectAll(table: string, columns: string): Promise<any[]> {
   const step = 1000
-  // First page also asks for an EXACT count, so we can fetch the remaining pages in
-  // parallel instead of one-after-another (10 sequential round-trips -> ~1 wave).
-  const first = await supabase.from(table).select(columns, { count: 'exact' }).range(0, step - 1)
-  if (first.error || !first.data) return []
+  // Page by a STABLE order — without an explicit ORDER BY, successive .range() requests
+  // on a view can come back in different orderings, so some rows are fetched twice and
+  // others missed. A missed owner row makes an assigned item look "Unassigned". Order by
+  // the first selected column (the table/view's id/key in every call site here).
+  const orderCol = ((columns.split(',')[0] || 'id').trim().match(/^[a-zA-Z_][a-zA-Z0-9_]*/) || ['id'])[0]
+  // Retry a page a few times so a transient error never silently drops ~1000 rows.
+  const fetchPage = async (from: number): Promise<any[] | null> => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const r = await supabase.from(table).select(columns).order(orderCol).range(from, from + step - 1)
+      if (!r.error && r.data) return r.data
+      await new Promise((res) => setTimeout(res, 250 * (attempt + 1)))
+    }
+    return null
+  }
+  const first = await supabase.from(table).select(columns, { count: 'exact' }).order(orderCol).range(0, step - 1)
+  if (first.error || !first.data) { const d0 = await fetchPage(0); return d0 || [] }
   const out: any[] = first.data.slice()
   const total = first.count ?? out.length
   if (total <= step) return out
-  const reqs: any[] = []
-  for (let from = step; from < total; from += step) reqs.push(supabase.from(table).select(columns).range(from, from + step - 1))
-  const pages = await Promise.all(reqs)
-  for (const p of pages) if (!p.error && p.data) out.push(...p.data)
+  const froms: number[] = []
+  for (let from = step; from < total; from += step) froms.push(from)
+  const pages = await Promise.all(froms.map(fetchPage))
+  for (const p of pages) if (p) out.push(...p)
   return out
 }
 // Visibility predicate for a SCOPED (non "sees all") user. Items carry id/topicId/chapterId/subjectId/programId.
