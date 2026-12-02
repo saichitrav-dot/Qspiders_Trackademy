@@ -2573,7 +2573,7 @@ function MentorDeployments({ mentors, trainers = [], mode, subjectOf = {} }: any
   useEffect(() => { load(); loadFeedback() }, [])
   function openEdit(d: any) {
     setEditId(d.id)
-    setForm({ mentor_id: d.mentor_id, subject: d.subject || '', deployment_type: d.deployment_type, remarks: d.remarks || '', hours: d.hours ?? '', from_date: d.from_date ? dayjs(d.from_date) : null, to_date: d.to_date ? dayjs(d.to_date) : null, details: d.details || '' })
+    setForm({ mentor_id: d.mentor_id, subject: d.subject || '', deployment_type: d.deployment_type, remarks: d.remarks || '', hours: d.hours ?? '', working_days: d.working_days ?? '', from_date: d.from_date ? dayjs(d.from_date) : null, to_date: d.to_date ? dayjs(d.to_date) : null, details: d.details || '' })
     setAdd({ mentor_id: d.mentor_id, name: nameById[d.mentor_id] })
   }
   async function submitAdd() {
@@ -2581,13 +2581,14 @@ function MentorDeployments({ mentors, trainers = [], mode, subjectOf = {} }: any
     if (!mid) { msg.warning('Pick a mentor.'); return }
     if (!form.deployment_type) { msg.warning('Pick a deployment type.'); return }
     const hoursVal = form.hours === '' || form.hours == null ? null : Number(form.hours)
-    const fields: any = { mentor_id: mid, subject: form.subject || null, deployment_type: form.deployment_type, remarks: form.remarks || null, hours: Number.isFinite(hoursVal as number) ? hoursVal : null, from_date: form.from_date ? form.from_date.format('YYYY-MM-DD') : null, to_date: form.to_date ? form.to_date.format('YYYY-MM-DD') : null, details: form.details || null }
-    const dropNew = (o: any) => { const { remarks, hours, ...rest } = o; return rest } // retry without v42 columns (remarks / hours) before the migration is applied
+    const wdVal = form.working_days === '' || form.working_days == null ? null : Number(form.working_days)
+    const fields: any = { mentor_id: mid, subject: form.subject || null, deployment_type: form.deployment_type, remarks: form.remarks || null, hours: Number.isFinite(hoursVal as number) ? hoursVal : null, working_days: Number.isFinite(wdVal as number) ? wdVal : null, from_date: form.from_date ? form.from_date.format('YYYY-MM-DD') : null, to_date: form.to_date ? form.to_date.format('YYYY-MM-DD') : null, details: form.details || null }
+    const dropNew = (o: any) => { const { remarks, hours, working_days, ...rest } = o; return rest } // retry without v42/v44 columns (remarks / hours / working_days) before the migration is applied
     if (editId) { // edit an existing deployment's details (does NOT change its approval status)
       if (MOCK_MENTOR_SUBTOPIC) mockUpdateDeployment(editId, fields)
       else {
         let { error } = await supabase.from('mentor_deployment').update({ ...fields, updated_at: new Date().toISOString() }).eq('id', editId)
-        if (error && /remarks|hours/.test(error.message)) ({ error } = await supabase.from('mentor_deployment').update({ ...dropNew(fields), updated_at: new Date().toISOString() }).eq('id', editId))
+        if (error && /remarks|hours|working_days/.test(error.message)) ({ error } = await supabase.from('mentor_deployment').update({ ...dropNew(fields), updated_at: new Date().toISOString() }).eq('id', editId))
         if (error) { msg.error(error.message); return }
       }
       msg.success('Deployment updated ✓')
@@ -2596,7 +2597,7 @@ function MentorDeployments({ mentors, trainers = [], mode, subjectOf = {} }: any
       if (MOCK_MENTOR_SUBTOPIC) mockAddDeployment(rec as any)
       else {
         let { error } = await supabase.from('mentor_deployment').insert(rec)
-        if (error && /remarks|hours/.test(error.message)) ({ error } = await supabase.from('mentor_deployment').insert(dropNew(rec)))
+        if (error && /remarks|hours|working_days/.test(error.message)) ({ error } = await supabase.from('mentor_deployment').insert(dropNew(rec)))
         if (error) { msg.error(/mentor_deployment|relation|does not exist/.test(error.message) ? 'Run RecTrack_v30.sql first.' : error.message); return }
       }
       msg.success(form.deployment_type === 'Online training' ? 'Deployment requested — expand the row to add its batches' : 'Deployment requested — pending Manager approval')
@@ -2648,16 +2649,21 @@ function MentorDeployments({ mentors, trainers = [], mode, subjectOf = {} }: any
   function openInternalTask(m: any, task?: any) {
     setItModal({ mentor_id: m.id, name: m.full_name, task })
     setItForm(task
-      ? { task: task.task || '', remarks: task.remarks || '', from_date: task.from_date ? dayjs(task.from_date) : null, to_date: task.to_date ? dayjs(task.to_date) : null, status: task.status || 'open' }
-      : { task: '', remarks: '', from_date: null, to_date: null, status: 'open' })
+      ? { task: task.task || '', remarks: task.remarks || '', hours: task.hours ?? '', from_date: task.from_date ? dayjs(task.from_date) : null, to_date: task.to_date ? dayjs(task.to_date) : null, status: task.status || 'open' }
+      : { task: '', remarks: '', hours: '', from_date: null, to_date: null, status: 'open' })
   }
   async function saveInternalTask() {
     if (!itForm.task?.trim()) { msg.warning('Task is required.'); return }
     if (MOCK_MENTOR_SUBTOPIC) { msg.info('Internal tasks are not available in mock mode.'); setItModal(null); setItForm({}); return }
-    const rec: any = { mentor_id: itModal.mentor_id, task: itForm.task.trim(), remarks: itForm.remarks?.trim() || null, from_date: itForm.from_date ? itForm.from_date.format('YYYY-MM-DD') : null, to_date: itForm.to_date ? itForm.to_date.format('YYYY-MM-DD') : null, status: itForm.status || 'open' }
-    const w = itModal.task
+    const itHours = itForm.hours === '' || itForm.hours == null ? null : Number(itForm.hours)
+    const rec: any = { mentor_id: itModal.mentor_id, task: itForm.task.trim(), remarks: itForm.remarks?.trim() || null, hours: Number.isFinite(itHours as number) ? itHours : null, from_date: itForm.from_date ? itForm.from_date.format('YYYY-MM-DD') : null, to_date: itForm.to_date ? itForm.to_date.format('YYYY-MM-DD') : null, status: itForm.status || 'open' }
+    const dropHrs = (o: any) => { const { hours, ...rest } = o; return rest } // retry without v44 hours column before the migration is applied
+    let w = itModal.task
       ? await supabase.from('mentor_internal_task').update({ ...rec, updated_at: new Date().toISOString() }).eq('id', itModal.task.id)
       : await supabase.from('mentor_internal_task').insert({ ...rec, created_by: person?.id || null })
+    if (w.error && /hours/.test(w.error.message)) w = itModal.task
+      ? await supabase.from('mentor_internal_task').update({ ...dropHrs(rec), updated_at: new Date().toISOString() }).eq('id', itModal.task.id)
+      : await supabase.from('mentor_internal_task').insert({ ...dropHrs(rec), created_by: person?.id || null })
     if (w.error) { msg.error(/mentor_internal_task|relation|does not exist/.test(w.error.message) ? 'Run RecTrack_v37_mentor_internal_task.sql first.' : w.error.message); return }
     msg.success(itModal.task ? 'Internal task updated ✓' : 'Internal task added ✓'); setItModal(null); setItForm({}); load()
   }
@@ -2690,11 +2696,19 @@ function MentorDeployments({ mentors, trainers = [], mode, subjectOf = {} }: any
       const isCollege = t === 'College' || t === 'College grooming'
       const nameLabel = isCollege ? 'College name' : t === 'Branch' ? 'Branch name' : t === 'Corporate training' ? 'Company / Corporate name' : t === 'Online training' ? 'Batch code' : 'Details'
       const namePh = isCollege ? 'College name — groups this training' : t === 'Branch' ? 'Branch name' : t === 'Corporate training' ? 'Company / Corporate name' : t === 'Online training' ? 'e.g. PY-ON-2026-04' : 'Details'
+      // Working days in the selected range, excluding Sundays (holidays removed manually).
+      const autoWorkDays = (form.from_date && form.to_date) ? (() => { let n = 0, cur = dayjs(form.from_date); const end = dayjs(form.to_date); while (cur.isSame(end, 'day') || cur.isBefore(end, 'day')) { if (cur.day() !== 0) n++; cur = cur.add(1, 'day') } return n })() : null
+      const wd = form.working_days === '' || form.working_days == null ? autoWorkDays : Number(form.working_days)
+      const perDay = (isCollege && form.hours && wd) ? (Number(form.hours) / wd) : null
       return <>
         <Row gutter={8}>
           <Col span={isCollege ? 14 : 24}><div style={lbl}>{nameLabel}</div><Input placeholder={namePh} value={form.details || ''} onChange={(e) => setForm((f: any) => ({ ...f, details: e.target.value }))} /></Col>
           {isCollege && <Col span={10}><div style={lbl}>Hours trained</div><Input type="number" min={0} placeholder="e.g. 40" value={form.hours ?? ''} onChange={(e) => setForm((f: any) => ({ ...f, hours: e.target.value }))} /></Col>}
         </Row>
+        {isCollege && <Row gutter={8}>
+          <Col span={12}><div style={lbl}>Working days <span style={{ color: '#9aa1ad' }}>(Sundays excl.)</span></div><Input type="number" min={0} placeholder={autoWorkDays != null ? `${autoWorkDays} (auto — minus holidays)` : 'e.g. 20'} value={form.working_days ?? ''} onChange={(e) => setForm((f: any) => ({ ...f, working_days: e.target.value }))} /></Col>
+          <Col span={12}><div style={lbl}>Per-day training</div><div style={{ height: 32, display: 'flex', alignItems: 'center' }}>{perDay != null ? <Tag color={perDay < 9 ? 'red' : 'green'}>{perDay.toFixed(1)} h/day{wd ? ` · ${wd} days` : ''}</Tag> : <span style={{ color: '#9aa1ad', fontSize: 12 }}>enter hours + working days</span>}</div></Col>
+        </Row>}
         <div style={lbl}>Remarks</div>
         <Input.TextArea rows={2} placeholder="Remarks / notes…" value={form.remarks || ''} onChange={(e) => setForm((f: any) => ({ ...f, remarks: e.target.value }))} />
       </>
@@ -2743,8 +2757,9 @@ function MentorDeployments({ mentors, trainers = [], mode, subjectOf = {} }: any
     <div style={lbl}>Remarks</div>
     <Input.TextArea rows={3} placeholder="Remarks / details of the internal task…" value={itForm.remarks || ''} onChange={(e) => setItForm((f: any) => ({ ...f, remarks: e.target.value }))} />
     <Row gutter={8}>
-      <Col span={12}><div style={lbl}>From date</div><DatePicker style={{ width: '100%' }} value={itForm.from_date} onChange={(v) => setItForm((f: any) => ({ ...f, from_date: v }))} /></Col>
-      <Col span={12}><div style={lbl}>To date</div><DatePicker style={{ width: '100%' }} value={itForm.to_date} onChange={(v) => setItForm((f: any) => ({ ...f, to_date: v }))} /></Col>
+      <Col span={8}><div style={lbl}>From date</div><DatePicker style={{ width: '100%' }} value={itForm.from_date} onChange={(v) => setItForm((f: any) => ({ ...f, from_date: v }))} /></Col>
+      <Col span={8}><div style={lbl}>To date</div><DatePicker style={{ width: '100%' }} value={itForm.to_date} onChange={(v) => setItForm((f: any) => ({ ...f, to_date: v }))} /></Col>
+      <Col span={8}><div style={lbl}>Hours</div><Input type="number" min={0} placeholder="e.g. 8" value={itForm.hours ?? ''} onChange={(e) => setItForm((f: any) => ({ ...f, hours: e.target.value }))} /></Col>
     </Row>
     <div style={lbl}>Status</div>
     <Select style={{ width: '100%' }} value={itForm.status || 'open'} onChange={(v) => setItForm((f: any) => ({ ...f, status: v }))} options={[{ value: 'open', label: 'Open' }, { value: 'done', label: 'Done' }]} />
@@ -2924,7 +2939,11 @@ function MentorDeployments({ mentors, trainers = [], mode, subjectOf = {} }: any
     ;(d.status === 'approved' ? e.ongoing : d.status === 'completed' ? e.completed : e.pending).push(d)
   })
   const collegeName = (d: any) => byCollege[keyOf(collegeOf(d))]?.name || collegeOf(d)
-  const perDayHours = (d: any) => { const days = (d.from_date && d.to_date) ? dayjs(d.to_date).diff(dayjs(d.from_date), 'day') + 1 : 0; return (d.hours != null && days > 0) ? Number(d.hours) / days : null }
+  // Training days exclude Sundays. If a manual working-days count is set (to also drop
+  // holidays — which the system can't auto-detect) it wins; otherwise count non-Sundays.
+  const nonSundayDays = (from: any, to: any) => { if (!from || !to) return 0; let n = 0, cur = dayjs(from); const end = dayjs(to); while (cur.isSame(end, 'day') || cur.isBefore(end, 'day')) { if (cur.day() !== 0) n++; cur = cur.add(1, 'day') } return n }
+  const workDaysOf = (d: any) => { const wd = Number(d.working_days); return Number.isFinite(wd) && wd > 0 ? wd : nonSundayDays(d.from_date, d.to_date) }
+  const perDayHours = (d: any) => { const days = workDaysOf(d); return (d.hours != null && days > 0) ? Number(d.hours) / days : null }
   const sumHours = (list: any[]) => list.reduce((s: number, d: any) => s + (Number(d.hours) || 0), 0)
   // Hours are CUMULATIVE per college — all its trainings (ongoing + completed + pending),
   // so completed hours keep reflecting and a resumed/new training adds on top.
@@ -2937,10 +2956,10 @@ function MentorDeployments({ mentors, trainers = [], mode, subjectOf = {} }: any
     { title: 'Subject', render: (_: any, d: any) => d.subject ? <Tag color="geekblue">{d.subject}</Tag> : <span style={{ color: '#9aa1ad' }}>—</span> },
     { title: 'From', width: 110, render: (_: any, d: any) => d.from_date ? dayjs(d.from_date).format('DD MMM YYYY') : '—' },
     { title: 'To', width: 110, render: (_: any, d: any) => d.to_date ? dayjs(d.to_date).format('DD MMM YYYY') : '—' },
-    { title: 'Days', width: 56, render: (_: any, d: any) => daysOf(d) },
+    { title: 'Days', width: 70, render: (_: any, d: any) => { const wd = workDaysOf(d); return wd > 0 ? <ATooltip title={`${daysOf(d)} calendar days · ${d.working_days ? 'manual working days' : 'Sundays excluded'}`}>{wd}</ATooltip> : '—' } },
     { title: 'Hours', width: 78, render: (_: any, d: any) => d.hours != null ? <Tag color="gold">{d.hours}h</Tag> : <span style={{ color: '#9aa1ad' }}>—</span> },
     { title: 'Per day', width: 84, render: (_: any, d: any) => { const pd = perDayHours(d); return pd == null ? <span style={{ color: '#9aa1ad' }}>—</span> : <Tag color={pd < 9 ? 'red' : 'green'}>{pd.toFixed(1)}h</Tag> } },
-    { title: 'Task', render: (_: any, d: any) => { const ot = (itByMentor[d.mentor_id] || []).filter((t: any) => t.status !== 'done'); const pd = perDayHours(d); return ot.length ? <span style={{ fontSize: 12 }}>📋 {ot.map((t: any) => t.task).join(', ')}</span> : (pd != null && pd < 9 ? <Button size="small" danger onClick={() => openInternalTask({ id: d.mentor_id, full_name: nameById[d.mentor_id] })}>Assign task</Button> : <span style={{ color: '#9aa1ad' }}>—</span>) } },
+    { title: 'Task', render: (_: any, d: any) => { const ot = (itByMentor[d.mentor_id] || []).filter((t: any) => t.status !== 'done'); const pd = perDayHours(d); return ot.length ? <span style={{ fontSize: 12 }}>📋 {ot.map((t: any) => t.task + (t.hours != null ? ` (${t.hours}h)` : '')).join(', ')}</span> : (pd != null && pd < 9 ? <Button size="small" danger onClick={() => openInternalTask({ id: d.mentor_id, full_name: nameById[d.mentor_id] })}>Assign task</Button> : <span style={{ color: '#9aa1ad' }}>—</span>) } },
     { title: 'Remarks', render: (_: any, d: any) => d.remarks || <span style={{ color: '#9aa1ad' }}>—</span> },
     ...(ongoing ? [{ title: '', width: 150, render: (_: any, d: any) => <span style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}><Button size="small" icon={<EditOutlined />} onClick={() => openEdit(d)} title="Edit" /><Popconfirm title="End this college training?" okText="End" onConfirm={() => endDeployment(d)}><Button size="small">End</Button></Popconfirm></span> }] : []),
   ]
