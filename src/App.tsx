@@ -2759,7 +2759,7 @@ function MentorDeployments({ mentors, trainers = [], mode, subjectOf = {} }: any
     <Row gutter={8}>
       <Col span={8}><div style={lbl}>From date</div><DatePicker style={{ width: '100%' }} value={itForm.from_date} onChange={(v) => setItForm((f: any) => ({ ...f, from_date: v }))} /></Col>
       <Col span={8}><div style={lbl}>To date</div><DatePicker style={{ width: '100%' }} value={itForm.to_date} onChange={(v) => setItForm((f: any) => ({ ...f, to_date: v }))} /></Col>
-      <Col span={8}><div style={lbl}>Hours</div><Input type="number" min={0} placeholder="e.g. 8" value={itForm.hours ?? ''} onChange={(e) => setItForm((f: any) => ({ ...f, hours: e.target.value }))} /></Col>
+      <Col span={8}><div style={lbl}>Hours / day</div><Input type="number" min={0} placeholder="e.g. 3" value={itForm.hours ?? ''} onChange={(e) => setItForm((f: any) => ({ ...f, hours: e.target.value }))} /></Col>
     </Row>
     <div style={lbl}>Status</div>
     <Select style={{ width: '100%' }} value={itForm.status || 'open'} onChange={(v) => setItForm((f: any) => ({ ...f, status: v }))} options={[{ value: 'open', label: 'Open' }, { value: 'done', label: 'Done' }]} />
@@ -2944,6 +2944,13 @@ function MentorDeployments({ mentors, trainers = [], mode, subjectOf = {} }: any
   const nonSundayDays = (from: any, to: any) => { if (!from || !to) return 0; let n = 0, cur = dayjs(from); const end = dayjs(to); while (cur.isSame(end, 'day') || cur.isBefore(end, 'day')) { if (cur.day() !== 0) n++; cur = cur.add(1, 'day') } return n }
   const workDaysOf = (d: any) => { const wd = Number(d.working_days); return Number.isFinite(wd) && wd > 0 ? wd : nonSundayDays(d.from_date, d.to_date) }
   const perDayHours = (d: any) => { const days = workDaysOf(d); return (d.hours != null && days > 0) ? Number(d.hours) / days : null }
+  // Internal-task hours are entered as hours-per-day (burning hours a mentor spends on the task
+  // each working day). Sum the OPEN tasks so a mentor's internal load adds on top of training.
+  const openTasks = (mentorId: string) => (itByMentor[mentorId] || []).filter((t: any) => t.status !== 'done')
+  const taskPerDay = (mentorId: string) => openTasks(mentorId).reduce((s: number, t: any) => s + (Number(t.hours) || 0), 0)
+  // Total burning hours in a day = training per-day + internal-task per-day. This is what the
+  // 9h/day target is measured against (assigning a task fills the gap and clears the red).
+  const totalPerDay = (d: any) => { const tp = perDayHours(d); const kp = taskPerDay(d.mentor_id); return (tp == null && kp === 0) ? null : (tp || 0) + kp }
   const sumHours = (list: any[]) => list.reduce((s: number, d: any) => s + (Number(d.hours) || 0), 0)
   // Hours are CUMULATIVE per college — all its trainings (ongoing + completed + pending),
   // so completed hours keep reflecting and a resumed/new training adds on top.
@@ -2958,12 +2965,13 @@ function MentorDeployments({ mentors, trainers = [], mode, subjectOf = {} }: any
     { title: 'To', width: 110, render: (_: any, d: any) => d.to_date ? dayjs(d.to_date).format('DD MMM YYYY') : '—' },
     { title: 'Days', width: 70, render: (_: any, d: any) => { const wd = workDaysOf(d); return wd > 0 ? <ATooltip title={`${daysOf(d)} calendar days · ${d.working_days ? 'manual working days' : 'Sundays excluded'}`}>{wd}</ATooltip> : '—' } },
     { title: 'Hours', width: 78, render: (_: any, d: any) => d.hours != null ? <Tag color="gold">{d.hours}h</Tag> : <span style={{ color: '#9aa1ad' }}>—</span> },
-    { title: 'Per day', width: 84, render: (_: any, d: any) => { const pd = perDayHours(d); return pd == null ? <span style={{ color: '#9aa1ad' }}>—</span> : <Tag color={pd < 9 ? 'red' : 'green'}>{pd.toFixed(1)}h</Tag> } },
-    { title: 'Task', render: (_: any, d: any) => { const ot = (itByMentor[d.mentor_id] || []).filter((t: any) => t.status !== 'done'); const pd = perDayHours(d); return ot.length ? <span style={{ fontSize: 12 }}>📋 {ot.map((t: any) => t.task + (t.hours != null ? ` (${t.hours}h)` : '')).join(', ')}</span> : (pd != null && pd < 9 ? <Button size="small" danger onClick={() => openInternalTask({ id: d.mentor_id, full_name: nameById[d.mentor_id] })}>Assign task</Button> : <span style={{ color: '#9aa1ad' }}>—</span>) } },
+    { title: 'Task hrs/day', width: 92, render: (_: any, d: any) => { const kp = taskPerDay(d.mentor_id); return kp > 0 ? <Tag color="purple">{kp.toFixed(1)}h</Tag> : <span style={{ color: '#9aa1ad' }}>—</span> } },
+    { title: 'Per day (total)', width: 104, render: (_: any, d: any) => { const tp = perDayHours(d), kp = taskPerDay(d.mentor_id), pd = totalPerDay(d); return pd == null ? <span style={{ color: '#9aa1ad' }}>—</span> : <ATooltip title={`Training ${(tp || 0).toFixed(1)}h + task ${kp.toFixed(1)}h per day`}><Tag color={pd < 9 ? 'red' : 'green'}>{pd.toFixed(1)}h</Tag></ATooltip> } },
+    { title: 'Task', render: (_: any, d: any) => { const ot = openTasks(d.mentor_id); const pd = totalPerDay(d); const m = { id: d.mentor_id, full_name: nameById[d.mentor_id] }; return ot.length ? <span style={{ fontSize: 12, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>{ot.map((t: any) => <Tag key={t.id} color="blue" style={{ cursor: 'pointer', margin: 0 }} onClick={() => openInternalTask(m, t)} title="Click to edit">📋 {t.task}{t.hours != null ? ` · ${t.hours}h/day` : ''}</Tag>)}<Button size="small" type="link" style={{ padding: '0 4px' }} onClick={() => openInternalTask(m)}>+ Add</Button></span> : (pd != null && pd < 9 ? <Button size="small" danger onClick={() => openInternalTask(m)}>Assign task</Button> : <Button size="small" type="link" style={{ padding: 0 }} onClick={() => openInternalTask(m)}>+ Task</Button>) } },
     { title: 'Remarks', render: (_: any, d: any) => d.remarks || <span style={{ color: '#9aa1ad' }}>—</span> },
     ...(ongoing ? [{ title: '', width: 150, render: (_: any, d: any) => <span style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}><Button size="small" icon={<EditOutlined />} onClick={() => openEdit(d)} title="Edit" /><Popconfirm title="End this college training?" okText="End" onConfirm={() => endDeployment(d)}><Button size="small">End</Button></Popconfirm></span> }] : []),
   ]
-  const lowRow = (d: any) => { const pd = perDayHours(d); return pd != null && pd < 9 ? { style: { color: '#dc2626', background: '#fff5f5' } } : {} }
+  const lowRow = (d: any) => { const pd = totalPerDay(d); return pd != null && pd < 9 ? { style: { color: '#dc2626', background: '#fff5f5' } } : {} }
   // A section (ongoing / completed): each college collapses to show its mentor table.
   // The panel header shows the COLLEGE-level total hours (not per mentor).
   const sectionCollapse = (pick: 'ongoing' | 'completed') => {
@@ -2979,7 +2987,7 @@ function MentorDeployments({ mentors, trainers = [], mode, subjectOf = {} }: any
   const downloadCollegeReport = () => {
     const detail = collegeDeps.slice()
       .sort((a: any, b: any) => collegeName(a).localeCompare(collegeName(b)) || String(nameById[a.mentor_id] || '').localeCompare(String(nameById[b.mentor_id] || '')))
-      .map((d: any, i: number) => ({ 'Sl No': i + 1, College: collegeName(d), 'College (as entered)': String(d.details || '').trim(), Trainer: nameById[d.mentor_id] || '', 'Employee ID': empById[d.mentor_id] || '', Role: NON_MENTOR_LABEL[roleById[d.mentor_id]] || 'Mentor', Subject: d.subject || '', 'Deployment type': d.deployment_type || '', 'From': d.from_date ? dayjs(d.from_date).format('DD MMM YYYY') : '', 'To': d.to_date ? dayjs(d.to_date).format('DD MMM YYYY') : '', Days: daysOf(d), Hours: d.hours != null ? Number(d.hours) : '', Status: statusLabel(d.status), Remarks: d.remarks || '' }))
+      .map((d: any, i: number) => { const tp = perDayHours(d), kp = taskPerDay(d.mentor_id), bp = totalPerDay(d); return { 'Sl No': i + 1, College: collegeName(d), 'College (as entered)': String(d.details || '').trim(), Trainer: nameById[d.mentor_id] || '', 'Employee ID': empById[d.mentor_id] || '', Role: NON_MENTOR_LABEL[roleById[d.mentor_id]] || 'Mentor', Subject: d.subject || '', 'Deployment type': d.deployment_type || '', 'From': d.from_date ? dayjs(d.from_date).format('DD MMM YYYY') : '', 'To': d.to_date ? dayjs(d.to_date).format('DD MMM YYYY') : '', 'Calendar days': daysOf(d), 'Working days': workDaysOf(d) || '', Hours: d.hours != null ? Number(d.hours) : '', 'Training hrs/day': tp != null ? Number(tp.toFixed(2)) : '', 'Task hrs/day': kp > 0 ? Number(kp.toFixed(2)) : '', 'Burning hrs/day': bp != null ? Number(bp.toFixed(2)) : '', Status: statusLabel(d.status), Remarks: d.remarks || '' } })
     const sumMap: Record<string, { College: string; trainers: Set<string>; subjects: Set<string>; Ongoing: number; Completed: number; Hours: number }> = {}
     collegeDeps.forEach((d: any) => { const c = collegeName(d); const e = sumMap[c] || (sumMap[c] = { College: c, trainers: new Set(), subjects: new Set(), Ongoing: 0, Completed: 0, Hours: 0 }); e.trainers.add(d.mentor_id); if (d.subject) e.subjects.add(d.subject); if (d.status === 'approved') e.Ongoing++; if (d.status === 'completed') e.Completed++; e.Hours += Number(d.hours) || 0 })
     const summary = Object.values(sumMap).map((e, i) => ({ 'Sl No': i + 1, College: e.College, 'Trainers': e.trainers.size, Subjects: [...e.subjects].join(', '), 'Ongoing trainings': e.Ongoing, 'Completed trainings': e.Completed, 'Total hours': e.Hours })).sort((a, b) => a.College.localeCompare(b.College))
